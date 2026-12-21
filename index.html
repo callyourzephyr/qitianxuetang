@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>七天学堂查分</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --pri:#FFA7CF; --txt:#1f2329; --sub:#8a8f99; --bd:#e5e7eb; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:14px 16px; background:var(--pri); color:#fff; font-weight:600; display:flex; justify-content:space-between; align-items:center; position:sticky; top:0; z-index:10; }
+  header small { font-weight:400; opacity:.85; font-size:12px; }
+  .wrap { padding:12px; max-width:760px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:12px; margin-bottom:12px; }
+  input { width:100%; padding:10px; border:1px solid var(--bd); border-radius:8px; font-size:15px; margin-bottom:8px; }
+  button { padding:10px 14px; border:0; border-radius:8px; background:var(--pri); color:#fff; font-size:15px; width:100%; margin-bottom:8px; }
+  button.ghost { background:#eef2ff; color:var(--pri); }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .muted { color:var(--sub); font-size:13px; }
+  .item { padding:10px 6px; border-bottom:1px solid var(--bd); cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
+  .item:last-child { border-bottom:0; }
+  .item.on { background:#f0f5ff; border-radius:6px; }
+  pre { background:#0f172a; color:#d7e2ff; padding:10px; border-radius:8px; overflow:auto; font-size:12px; max-height:55vh; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { border-bottom:1px solid var(--bd); padding:6px; text-align:left; }
+  th { color:var(--sub); font-weight:500; }
+  .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#111827ee; color:#fff; padding:8px 14px; border-radius:8px; font-size:13px; opacity:0; transition:.2s; pointer-events:none; }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header><span>七天学堂查分 <small></small></span><span id="who" style="font-size:12px;font-weight:400"></span></header>
+<div class="wrap">
+
+  <div class="card" id="loginBox">
+    <div class="muted" style="margin-bottom:8px">手机号 密码登录</div>
+    <input id="phone" type="tel" placeholder="手机号" autocomplete="username">
+    <input id="pwd" type="password" placeholder="密码" autocomplete="current-password">
+    <button id="btnLogin">登录</button>
+  </div>
+
+  <div id="main" hidden>
+    <div class="card">
+      <div class="row">
+        <button class="ghost" id="btnRefresh">刷新考试</button>
+        <button class="ghost" id="btnLogout">退出</button>
+      </div>
+      <div id="examList" class="muted">加载中…</div>
+    </div>
+
+    <div class="card" id="subjBox" hidden>
+      <div class="muted" id="examTitle"></div>
+      <div id="subjList"></div>
+    </div>
+
+    <div class="card" id="detailBox" hidden>
+      <div class="row">
+        <button class="ghost" id="btnReport">成绩报告</button>
+        <button class="ghost" id="btnPaper">试卷/答题卡</button>
+        <button class="ghost" id="btnRank">排名</button>
+      </div>
+      <div id="detail"></div>
+    </div>
+
+    <div class="card">
+      <details><summary class="muted">调试信息</summary><pre id="dbg"></pre></details>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* =====================================================================
+ * 1. 纯 JS AES：ECB 解密(静态 key) + GCM 加解密(会话 key)
+ * ===================================================================== */
+const AES = (() => {
+  const SBOX = new Uint8Array([
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+  ]);
+  const INV = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) INV[SBOX[i]] = i;
+  const xtime = (a) => ((a << 1) ^ (a & 0x80 ? 0x1b : 0)) & 0xff;
+  const mul = (a, b) => { let r = 0; while (b) { if (b & 1) r ^= a; a = xtime(a); b >>= 1; } return r; };
+
+  function expandKey(key) {
+    const Nk = key.length / 4, Nr = Nk + 6, w = new Uint8Array(4 * 4 * (Nr + 1));
+    w.set(key, 0);
+    let rcon = 1;
+    for (let i = Nk; i < 4 * (Nr + 1); i++) {
+      let t0 = w[(i - 1) * 4], t1 = w[(i - 1) * 4 + 1], t2 = w[(i - 1) * 4 + 2], t3 = w[(i - 1) * 4 + 3];
+      if (i % Nk === 0) { [t0, t1, t2, t3] = [SBOX[t1] ^ rcon, SBOX[t2], SBOX[t3], SBOX[t0]]; rcon = xtime(rcon); }
+      else if (Nk > 6 && i % Nk === 4) { [t0, t1, t2, t3] = [SBOX[t0], SBOX[t1], SBOX[t2], SBOX[t3]]; }
+      const p = (i - Nk) * 4;
+      w[i * 4] = w[p] ^ t0; w[i * 4 + 1] = w[p + 1] ^ t1; w[i * 4 + 2] = w[p + 2] ^ t2; w[i * 4 + 3] = w[p + 3] ^ t3;
+    }
+    return { w, Nr };
+  }
+  function addRoundKey(s, w, r) { for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]; }
+  function subBytes(s) { for (let i = 0; i < 16; i++) s[i] = SBOX[s[i]]; }
+  function invSubBytes(s) { for (let i = 0; i < 16; i++) s[i] = INV[s[i]]; }
+  function shiftRows(s) {
+    let t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+    t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+    t = s[3]; s[3] = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = t;
+  }
+  function invShiftRows(s) {
+    let t = s[13]; s[13] = s[9]; s[9] = s[5]; s[5] = s[1]; s[1] = t;
+    t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+    t = s[3]; s[3] = s[7]; s[7] = s[11]; s[11] = s[15]; s[15] = t;
+  }
+  function mixColumns(s) {
+    for (let c = 0; c < 4; c++) {
+      const i = c * 4, a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3];
+      s[i] = mul(a0, 2) ^ mul(a1, 3) ^ a2 ^ a3;
+      s[i + 1] = a0 ^ mul(a1, 2) ^ mul(a2, 3) ^ a3;
+      s[i + 2] = a0 ^ a1 ^ mul(a2, 2) ^ mul(a3, 3);
+      s[i + 3] = mul(a0, 3) ^ a1 ^ a2 ^ mul(a3, 2);
+    }
+  }
+  function invMixColumns(s) {
+    for (let c = 0; c < 4; c++) {
+      const i = c * 4, a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3];
+      s[i] = mul(a0, 14) ^ mul(a1, 11) ^ mul(a2, 13) ^ mul(a3, 9);
+      s[i + 1] = mul(a0, 9) ^ mul(a1, 14) ^ mul(a2, 11) ^ mul(a3, 13);
+      s[i + 2] = mul(a0, 13) ^ mul(a1, 9) ^ mul(a2, 14) ^ mul(a3, 11);
+      s[i + 3] = mul(a0, 11) ^ mul(a1, 13) ^ mul(a2, 9) ^ mul(a3, 14);
+    }
+  }
+  function encryptBlock(block, w, Nr) {
+    const s = Uint8Array.from(block);
+    addRoundKey(s, w, 0);
+    for (let r = 1; r < Nr; r++) { subBytes(s); shiftRows(s); mixColumns(s); addRoundKey(s, w, r); }
+    subBytes(s); shiftRows(s); addRoundKey(s, w, Nr);
+    return s;
+  }
+  function decryptBlock(block, w, Nr) {
+    const s = Uint8Array.from(block);
+    addRoundKey(s, w, Nr);
+    for (let r = Nr - 1; r >= 1; r--) { invShiftRows(s); invSubBytes(s); addRoundKey(s, w, r); invMixColumns(s); }
+    invShiftRows(s); invSubBytes(s); addRoundKey(s, w, 0);
+    return s;
+  }
+
+  // ---- GCM ----
+  const xor16 = (a, b) => { const o = new Uint8Array(16); for (let i = 0; i < 16; i++) o[i] = a[i] ^ b[i]; return o; };
+  function gmul(x, y) {
+    const z = new Uint8Array(16), v = Uint8Array.from(y);
+    for (let i = 0; i < 128; i++) {
+      if ((x[i >> 3] >> (7 - (i & 7))) & 1) for (let j = 0; j < 16; j++) z[j] ^= v[j];
+      const lsb = v[15] & 1;
+      for (let j = 15; j > 0; j--) v[j] = ((v[j] >> 1) | ((v[j - 1] & 1) << 7)) & 0xff;
+      v[0] >>= 1; if (lsb) v[0] ^= 0xe1;
+    }
+    return z;
+  }
+  function ghash(H, data) {
+    let X = new Uint8Array(16);
+    for (let off = 0; off < data.length; off += 16) {
+      const blk = new Uint8Array(16);
+      blk.set(data.subarray(off, Math.min(off + 16, data.length)));
+      X = gmul(xor16(X, blk), H);
+    }
+    const lb = new Uint8Array(16);
+    const bits = data.length * 8;
+    for (let i = 0; i < 4; i++) lb[12 + i] = (bits / Math.pow(2, 8 * (3 - i))) & 0xff;
+    return gmul(xor16(X, lb), H);
+  }
+  function inc32(b) { for (let i = 15; i >= 12; i--) { b[i] = (b[i] + 1) & 0xff; if (b[i]) break; } }
+  function ctrXor(input, w, Nr, J0) {
+    const out = new Uint8Array(input.length);
+    const ctr = Uint8Array.from(J0);
+    for (let off = 0; off < input.length; off += 16) {
+      inc32(ctr);
+      const ks = encryptBlock(ctr, w, Nr);
+      for (let i = 0; i < 16 && off + i < input.length; i++) out[off + i] = input[off + i] ^ ks[i];
+    }
+    return out;
+  }
+  function gcmEncrypt(plain, key, nonce) {
+    const { w, Nr } = expandKey(key);
+    const H = encryptBlock(new Uint8Array(16), w, Nr);
+    const J0 = new Uint8Array(16); J0.set(nonce, 0); J0[15] = 1;
+    const ct = ctrXor(plain, w, Nr, J0);
+    const S = ghash(H, ct);
+    const tag = xor16(S, encryptBlock(J0, w, Nr));
+    const out = new Uint8Array(ct.length + 16); out.set(ct); out.set(tag, ct.length);
+    return out;
+  }
+  function gcmDecrypt(ctTag, key, nonce) {
+    const { w, Nr } = expandKey(key);
+    const H = encryptBlock(new Uint8Array(16), w, Nr);
+    const ct = ctTag.subarray(0, ctTag.length - 16), tag = ctTag.subarray(ctTag.length - 16);
+    const J0 = new Uint8Array(16); J0.set(nonce, 0); J0[15] = 1;
+    const S = ghash(H, ct);
+    const expect = xor16(S, encryptBlock(J0, w, Nr));
+    for (let i = 0; i < 16; i++) if (expect[i] !== tag[i]) throw new Error('GCM tag mismatch');
+    return ctrXor(ct, w, Nr, J0);
+  }
+
+  // ---- 编码 ----
+  function b64ToBytes(s) { const raw = atob(s); const b = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i); return b; }
+  function bytesToB64(b) { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
+
+  return {
+    b64ToBytes, bytesToB64,
+    decryptEcbPkcs7(b64, keyStr) {
+      const key = new TextEncoder().encode(keyStr);
+      const { w, Nr } = expandKey(key);
+      const buf = b64ToBytes(b64);
+      const out = new Uint8Array(buf.length);
+      for (let off = 0; off < buf.length; off += 16) out.set(decryptBlock(buf.subarray(off, off + 16), w, Nr), off);
+      let end = out.length; const pad = out[end - 1]; if (pad >= 1 && pad <= 16) end -= pad;
+      return new TextDecoder().decode(out.subarray(0, end));
+    },
+    gcmEncryptB64(plainStr, keyBytes) {
+      const nonce = new Uint8Array(12); crypto.getRandomValues(nonce);
+      const ct = gcmEncrypt(new TextEncoder().encode(plainStr), keyBytes, nonce);
+      return { bn: bytesToB64(nonce), bp: bytesToB64(ct) };
+    },
+    gcmDecryptB64(b64, keyBytes, nonceB64) {
+      const out = gcmDecrypt(b64ToBytes(b64), keyBytes, b64ToBytes(nonceB64));
+      return new TextDecoder().decode(out);
+    }
+  };
+})();
+
+/* =====================================================================
+ * 2. RSA PKCS#1 v1.5 加密（BigInt）
+ * ===================================================================== */
+const RSA_N = 'eb8c4705556bba9a2cd2c8fddf08269667705e4deb99c78e071dc5a1ceaebe164b9e0293896e27e2d157da50ee92f5e1ef689484682505a2e0f7731af77ce93c458430d52d41713b1c11b9eaabf3c2ba88f9be3d76b7f33775ba9374d282aee7d2ba4c016ac93e38e1de9eef48273926beb3eeacb9c80b7c834f2dc8c7d62589';
+function modPow(b, e, m) { let r = 1n; b %= m; while (e > 0n) { if (e & 1n) r = (r * b) % m; e >>= 1n; b = (b * b) % m; } return r; }
+function rsaEncrypt(msg) {
+  const n = BigInt('0x' + RSA_N), e = 65537n;
+  const k = RSA_N.length / 2;
+  const m = new TextEncoder().encode(msg);
+  const ps = k - 3 - m.length;
+  const em = new Uint8Array(k); em[0] = 0; em[1] = 2;
+  const rnd = new Uint8Array(ps); crypto.getRandomValues(rnd);
+  for (let i = 0; i < ps; i++) em[2 + i] = rnd[i] || 1;
+  em[2 + ps] = 0; em.set(m, 3 + ps);
+  let x = 0n; for (const b of em) x = (x << 8n) | BigInt(b);
+  const c = modPow(x, e, n);
+  const hex = c.toString(16).padStart(k * 2, '0');
+  const out = new Uint8Array(k); for (let i = 0; i < k; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return AES.bytesToB64(out);
+}
+
+/* =====================================================================
+ * 3. 会话状态与 API
+ * ===================================================================== */
+const HOSTS = { my: 'szone-my.7net.cc', score: 'szone-score.7net.cc' };
+const VER = '4.6.9';
+const STATIC_ECB_KEY = 'c0f1a30cba2147949ee71cf71cba3c20';
+const PWD_SUFFIX = '{MTgyMjU2MDU0MjF7c3pvbmV9}';
+const ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+let token = localStorage.getItem('qt_token') || '';
+let keyStr = localStorage.getItem('qt_key') || '';      // 32 位 0-9A-Z 明文 key
+let bk = localStorage.getItem('qt_bk') || '';           // RSA(keyStr) 的 base64
+let user = JSON.parse(localStorage.getItem('qt_user') || 'null');
+let exams = [], curExam = null, curSubj = null, subjectScores = {};
+
+const $ = (s) => document.querySelector(s);
+const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 1800); };
+const DBG = [];
+function logDbg(s) { DBG.unshift(new Date().toLocaleTimeString() + ' ' + s); if (DBG.length > 12) DBG.pop(); $('#dbg').textContent = DBG.join('\n'); }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function keyBytes() { return AES.b64ToBytes(keyStr); }   // 32 base64 字符 -> 24 字节 (AES-192)
+
+async function api(host, path, { method = 'GET', params, enc = false } = {}) {
+  let url = 'https://' + HOSTS[host] + path;
+  const headers = { 'Version': VER, 'check-webp': 'false', 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/119 Mobile Safari/537.36' };
+  if (token) headers['Token'] = token;
+  if (bk) headers['bk'] = bk;
+  const opt = { method, headers };
+  if (method === 'GET') {
+    if (params) url += '?' + new URLSearchParams(params).toString();
+  } else if (enc) {
+    // 加密请求：params -> "k=v;k=v" -> AES-GCM -> bn(nonce) / bp(ciphertext+tag)
+    const parts = [];
+    for (const k of Object.keys(params || {})) {
+      let v = params[k];
+      if (v == null) v = '';
+      if (typeof v === 'object') v = JSON.stringify(v);
+      parts.push(k + '=' + v);
+    }
+    const { bn, bp } = AES.gcmEncryptB64(parts.join(';'), keyBytes());
+    headers['bn'] = bn; headers['bp'] = bp;
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    opt.body = '';
+  } else {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    opt.body = new URLSearchParams(params || {}).toString();
+  }
+  const res = await fetch(url, opt);
+  const obj = await res.json();
+  logDbg(`${method} ${path} -> ${res.status} ${JSON.stringify(obj).slice(0, 160)}`);
+  // 解码响应
+  let d = obj && obj.data;
+  if (d && typeof d === 'object' && d.isEncrypt) {
+    if (d.bn) {
+      try { obj.data = JSON.parse(AES.gcmDecryptB64(d.content, keyBytes(), d.bn)); }
+      catch (e) { obj.data = { _decryptError: String(e), raw: d }; }
+    } else if (d.content) {
+      try { obj.data = JSON.parse(AES.decryptEcbPkcs7(d.content, STATIC_ECB_KEY)); }
+      catch (e) { obj.data = { _decryptError: String(e), raw: d }; }
+    }
+  }
+  return obj;
+}
+
+function newKeyAndBk() {
+  const rnd = new Uint8Array(32); crypto.getRandomValues(rnd);
+  keyStr = [...rnd].map((x) => ALNUM[x % 36]).join('');
+  bk = rsaEncrypt(keyStr);
+  localStorage.setItem('qt_key', keyStr);
+  localStorage.setItem('qt_bk', bk);
+}
+
+/* =====================================================================
+ * 4. 业务
+ * ===================================================================== */
+async function doLogin() {
+  const phone = $('#phone').value.trim(), pwd = $('#pwd').value;
+  if (!/^1\d{10}$/.test(phone)) return toast('手机号格式不对');
+  if (!pwd) return toast('请输入密码');
+  const o = await api('my', '/login', { method: 'POST', params: { userCode: phone, password: btoa(pwd + PWD_SUFFIX) } });
+  if (o.status !== 200) return toast('登录失败: ' + (o.message || o.status));
+  token = (o.data || {}).token;
+  if (!token) return toast('没有拿到 token');
+  localStorage.setItem('qt_token', token);
+  await afterLogin();
+}
+
+async function afterLogin() {
+  newKeyAndBk();
+  const kx = await api('my', '/user', { method: 'POST', params: {} });       // 密钥交换（带 bk 头）
+  if (kx.status !== 200) toast('密钥交换: ' + (kx.message || kx.status));
+  await loadUser();
+  showMain();
+  await loadExams();
+}
+
+async function loadUser() {
+  const o = await api('my', '/userInfo/GetUserInfo');
+  if (o.status === 200 && o.data) {
+    user = o.data;
+    localStorage.setItem('qt_user', JSON.stringify(user));
+  } else {
+    toast('获取用户信息失败: ' + (o.message || o.status));
+  }
+  $('#who').textContent = user ? `${user.studentName || ''} ${user.schoolName || ''}` : '';
+}
+
+async function loadExams() {
+  $('#examList').textContent = '加载中…';
+  if (!user) await loadUser();
+  const o = await api('score', '/exam/getClaimExams', {
+    method: 'GET',
+    params: { startIndex: 0, rows: 30, schoolGuid: user.schoolGuid || '', grade: user.currentGrade || user.grade || '' },
+  });
+  if (o.status !== 200) { $('#examList').textContent = '加载失败: ' + (o.message || o.status); return; }
+  const d = o.data || {};
+  exams = d.list || [];
+  if (!exams.length) { $('#examList').textContent = '暂无考试'; return; }
+  $('#examList').innerHTML = exams.map((e, i) =>
+    `<div class="item" data-i="${i}"><span><b>${esc(e.examName || '')}</b><br><span class="muted">${esc(e.time || '')} · ${esc(e.type || '')}</span></span><span>${esc(String(e.score ?? ''))}</span></div>`
+  ).join('');
+  document.querySelectorAll('#examList .item').forEach((el) => {
+    el.onclick = () => selectExam(+el.dataset.i);
+  });
+}
+
+let subjectsCache = null, curSubjects = null;
+async function selectExam(i) {
+  curExam = exams[i];
+  document.querySelectorAll('#examList .item').forEach((x) => x.classList.toggle('on', +x.dataset.i === i));
+  $('#subjBox').hidden = false;
+  $('#detailBox').hidden = true;
+  $('#examTitle').textContent = `${curExam.examName} · ${curExam.time} · ${curExam.type}`;
+  $('#subjList').textContent = '加载科目…';
+  const o = await api('score', '/Question/Subjects', {
+    method: 'POST', enc: true,
+    params: { examGuid: curExam.examGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade },
+  });
+  if (o.status !== 200) { $('#subjList').textContent = '科目加载失败: ' + (o.message || o.status); return; }
+  curSubjects = o.data || {};
+  const list = curSubjects.list || [];
+
+  // 各科分数：Question/ScoreReport(km=总分) 的 km_list
+  subjectScores = {};
+  try {
+    const rep = await api('score', '/Question/ScoreReport', {
+      method: 'POST', enc: true,
+      params: { examGuid: curExam.examGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade, schoolRuCode: user.ruCode, km: '总分' },
+    });
+    if (rep.status === 200 && rep.data) {
+      const ki = rep.data.km_info || {};
+      subjectScores['总分'] = { score: ki.score, fullScore: ki.fullScore, grade: ki.grade };
+      (rep.data.km_list || []).forEach((x) => { subjectScores[x.km] = x; });
+    }
+  } catch (e) {}
+
+  $('#subjList').innerHTML = list.map((s, idx) => {
+    const sc = subjectScores[s.km];
+    let scoreTxt = '';
+    if (sc) {
+      scoreTxt = (sc.score != null ? sc.score : '') + (sc.fullScore ? '/' + sc.fullScore : '') + (sc.grade ? '  ' + sc.grade : '');
+    }
+    return `<div class="item" data-i="${idx}"><span><b>${esc(s.km || '')}</b></span><span>${esc(scoreTxt)}</span></div>`;
+  }).join('');
+  document.querySelectorAll('#subjList .item').forEach((el) => {
+    el.onclick = () => selectSubject(+el.dataset.i);
+  });
+}
+
+function selectSubject(idx) {
+  curSubj = (curSubjects.list || [])[idx];
+  document.querySelectorAll('#subjList .item').forEach((x) => x.classList.toggle('on', +x.dataset.i === idx));
+  $('#detailBox').hidden = false;
+  $('#detail').innerHTML = `<div class="muted">已选：${esc(curSubj.km || '')}（点上面三个按钮）</div>`;
+}
+
+async function loadScoreReport() {
+  if (!curSubj) return toast('先选一个科目');
+  $('#detail').textContent = '加载成绩报告…';
+  const o = await api('score', '/Question/ScoreReport', {
+    method: 'POST', enc: true,
+    params: { examGuid: curExam.examGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade, schoolRuCode: user.ruCode, km: curSubj.km },
+  });
+  if (o.status !== 200) { $('#detail').textContent = '失败: ' + (o.message || o.status); return; }
+  const d = o.data || {};
+  const km = d.km_info || {};
+  let html = `<h4>${esc(curSubj.km)} 成绩报告</h4>`;
+  html += `<table><tr><th>项目</th><th>值</th></tr>`;
+  html += `<tr><td>得分</td><td>${esc(km.score ?? '-')}</td></tr>`;
+  html += `<tr><td>满分</td><td>${esc(km.fullScore ?? '-')}</td></tr>`;
+  html += `<tr><td>等第</td><td>${esc(km.grade ?? '-')}</td></tr></table>`;
+  html += `<pre>${esc(JSON.stringify(d, null, 2))}</pre>`;
+  $('#detail').innerHTML = html;
+}
+
+function collectUrls(o, out) {
+  out = out || [];
+  if (typeof o === 'string') { if (/^https?:\/\//.test(o)) out.push(o); return out; }
+  if (o && typeof o === 'object') for (const k of Object.keys(o)) collectUrls(o[k], out);
+  return out;
+}
+function imgHtml(urls) {
+  return urls.map((u) =>
+    `<div style="margin-bottom:10px"><a href="${esc(u)}" target="_blank"><img src="${esc(u)}" style="width:100%;border-radius:6px" loading="lazy"></a></div>`
+  ).join('');
+}
+function stateText(s) { return s === 1 ? '正确' : s === 0 ? '错误' : '部分得分'; }
+
+async function loadPaper() {
+  if (!curSubj) return toast('先选一个科目');
+  $('#detail').textContent = '加载每题得分 / 答题卡…';
+  const a = await api('score', '/Question/answerAnalysis', {
+    method: 'POST',   // 明文 form POST
+    params: { subject: curSubj.km, srcSubject: curSubj.srcKm, examGuid: curExam.examGuid, responseGuid: curSubj.responseGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade },
+  });
+  if (a.status !== 200) { $('#detail').textContent = '失败: ' + (a.message || a.status); return; }
+  const d = a.data || {};
+  const ths = d.ths || [];
+  let html = '';
+  if (ths.length) {
+    const sum = ths.reduce((x, t) => x + (parseFloat(t.score) || 0), 0);
+    html += `<h4>${esc(curSubj.km)} 每题得分（合计 ${esc(sum.toFixed(1))}）</h4>`;
+    html += `<table><tr><th>题号</th><th>得分 / 满分</th><th>状态</th></tr>`;
+    html += ths.map((t, i) => `<tr data-i="${i}" style="cursor:pointer"><td>${esc(t.th)}</td><td>${esc(t.score)} / ${esc(t.fullScore)}</td><td>${stateText(t.state)}</td></tr>`).join('');
+    html += `</table><div class="muted">点某一行可看该题裁切的作答图片</div>`;
+  }
+  const urls = d.answerUrls || [];
+  if (urls.length) html += `<h4>${esc(curSubj.km)} 答题卡</h4>` + imgHtml(urls);
+  if (!html) html = '<div class="muted">该科暂无得分/答题卡数据</div>';
+  $('#detail').innerHTML = html;
+  document.querySelectorAll('#detail tr[data-i]').forEach((tr) => {
+    tr.onclick = () => loadThImage(ths[+tr.dataset.i].th);
+  });
+}
+
+async function loadThImage(th) {
+  toast('加载第 ' + th + ' 题图片…');
+  const r = await api('score', '/Question/thanswerimages', {
+    method: 'POST',   // 明文 form POST
+    params: { examGuid: curExam.examGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade, responseGuid: curSubj.responseGuid, th, km: curSubj.km },
+  });
+  if (r.status !== 200) return toast('失败: ' + (r.message || r.status));
+  const urls = (r.data && r.data.myAnswers) || [];
+  const stem = (r.data && r.data.stem) || {};
+  const box = document.getElementById('thDetail') || (() => {
+    const el = document.createElement('div'); el.id = 'thDetail'; $('#detail').appendChild(el); return el;
+  })();
+  box.innerHTML = `<h4>第 ${esc(th)} 题</h4>` +
+    (stem.questionStemTxt ? `<div>${esc(stem.questionStemTxt)}</div>` : '') +
+    (urls.length ? imgHtml(urls) : '<div class="muted">该题无作答图片</div>');
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function loadRank() {
+  if (!curSubj) return toast('先选一个科目');
+  $('#detail').textContent = '加载排名…';
+  const o = await api('score', '/Question/position', {
+    method: 'POST', enc: true,
+    params: {
+      examGuid: curExam.examGuid, schoolGuid: user.schoolGuid, grade: user.currentGrade || user.grade,
+      ruleHash: curExam.ruleHash || '', km: curSubj.km,
+      sortDesc: (curSubj.scoreInfo && curSubj.scoreInfo.sortDesc) || '', scope: 1,
+    },
+  });
+  if (o.status !== 200) { $('#detail').textContent = '排名不可用: ' + (o.message || o.status); return; }
+  $('#detail').innerHTML = `<h4>${esc(curSubj.km)} 排名</h4><pre>${esc(JSON.stringify(o.data, null, 2))}</pre>`;
+}
+
+/* =====================================================================
+ * 5. 事件
+ * ===================================================================== */
+function showMain() { $('#loginBox').hidden = true; $('#main').hidden = false; $('#who').textContent = user ? `${user.studentName || ''} ${user.schoolName || ''}` : ''; }
+function showLogin() { $('#loginBox').hidden = false; $('#main').hidden = true; }
+
+$('#btnLogin').onclick = doLogin;
+$('#pwd').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+$('#btnRefresh').onclick = loadExams;
+$('#btnLogout').onclick = () => { localStorage.removeItem('qt_token'); localStorage.removeItem('qt_user'); localStorage.removeItem('qt_key'); localStorage.removeItem('qt_bk'); token = ''; user = null; showLogin(); };
+$('#btnReport').onclick = loadScoreReport;
+$('#btnPaper').onclick = loadPaper;
+$('#btnRank').onclick = loadRank;
+
+(async function init() {
+  if (token && keyStr && bk) { showMain(); await loadUser(); await loadExams(); }
+})();
+</script>
+</body>
+</html>
